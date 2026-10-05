@@ -6,12 +6,15 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "export:niannian": "node scripts/export-psd-frames.mjs"
   },
   "dependencies": {
     "phaser": "^3.90.0"
   },
   "devDependencies": {
+    "ag-psd": "^31.0.2",
+    "pngjs": "^7.0.0",
     "vite": "^7.0.0"
   }
 }
