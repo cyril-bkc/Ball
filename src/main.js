@@ -73,6 +73,35 @@ const MEAT_CHUNK_MIN = 4;
 const MEAT_CHUNK_MAX = 8;
 const controls = { up: false, left: false, down: false, right: false };
 const gameElement = document.querySelector('#game');
+const isTouchDevice = navigator.maxTouchPoints > 0 ||
+  window.matchMedia?.('(pointer: coarse)').matches === true;
+const mobileHardware = {
+  cores: navigator.hardwareConcurrency || 4,
+  memory: navigator.deviceMemory,
+  pixelLoad: window.innerWidth * window.innerHeight * Math.min(window.devicePixelRatio || 1, 3) ** 2,
+};
+const isMobileHardware = isTouchDevice &&
+  Math.min(window.screen.width || window.innerWidth, window.screen.height || window.innerHeight) <= 1200;
+const MOBILE_QUALITY_PROFILES = [
+  { sparkRays: 4, shake: 0.35, antialias: false },
+  { sparkRays: 7, shake: 0.7, antialias: false },
+  { sparkRays: 10, shake: 1, antialias: true },
+];
+
+function detectMobileQualityTier() {
+  if (!isMobileHardware) return MOBILE_QUALITY_PROFILES.length - 1;
+
+  const { cores, memory, pixelLoad } = mobileHardware;
+  let tier = cores <= 4 || (memory && memory <= 2)
+    ? 0
+    : cores >= 8 && (!memory || memory >= 6) ? 2 : 1;
+
+  // 高像素密度屏幕会加重绘制负担，在估算渲染量较大时优先降低一档。
+  if (pixelLoad > 5_500_000 && tier > 0) tier -= 1;
+  return tier;
+}
+
+let mobileQualityTier = detectMobileQualityTier();
 
 const GAME_MODES = {
   endless: {
@@ -387,6 +416,8 @@ class MainScene extends Phaser.Scene {
     this.nextFleshMouthAt = 0;
     this.fleshProximityWarning = 0;
     this.nextFleshProximityShakeAt = 0;
+    this.nextMobilePerformanceCheckAt = 0;
+    this.mobileLowFpsSamples = 0;
     this.meatChunks = [];
     this.meatChunksDestroyed = 0;
     this.storyOverlay = null;
@@ -1090,8 +1121,25 @@ class MainScene extends Phaser.Scene {
     if (!this.cameras?.main || this.pauseOpen || this.storyJumpscareActive) return;
     const now = this.time.now;
     if (now < this.nextCombatShakeAt && intensity <= 0.003) return;
-    this.cameras.main.shake(duration, intensity);
+    this.cameras.main.shake(duration, intensity * MOBILE_QUALITY_PROFILES[mobileQualityTier].shake);
     this.nextCombatShakeAt = now + 28;
+  }
+
+  updateMobileRenderQuality() {
+    if (!isMobileHardware || this.time.now < this.nextMobilePerformanceCheckAt) return;
+    this.nextMobilePerformanceCheckAt = this.time.now + 4000;
+
+    if (this.game.loop.actualFps < 38) {
+      this.mobileLowFpsSamples += 1;
+    } else {
+      this.mobileLowFpsSamples = 0;
+    }
+
+    // 连续两次采样都掉帧才降档，避免短暂卡顿导致画质反复变化。
+    if (this.mobileLowFpsSamples >= 2 && mobileQualityTier > 0) {
+      mobileQualityTier -= 1;
+      this.mobileLowFpsSamples = 0;
+    }
   }
 
   triggerHitStop(duration = HIT_STOP_NORMAL_DURATION) {
@@ -4886,7 +4934,10 @@ class MainScene extends Phaser.Scene {
   createImpactSparks(x, y, color = 0xffbd45, intensity = 1) {
     const spark = this.add.graphics().setPosition(x, y).setDepth(12);
     spark.lineStyle(3 + intensity, color, 1);
-    const rayCount = intensity > 1 ? 14 : 10;
+    const rayCount = Math.max(
+      4,
+      Math.round(MOBILE_QUALITY_PROFILES[mobileQualityTier].sparkRays * (intensity > 1 ? 1.4 : 1)),
+    );
     for (let index = 0; index < rayCount; index += 1) {
       const angle = (Math.PI * 2 * index) / rayCount;
       const length = (index % 2 === 0 ? 20 : 13) * intensity;
@@ -4907,6 +4958,7 @@ class MainScene extends Phaser.Scene {
   }
 
   update() {
+    this.updateMobileRenderQuality();
     if (this.deviceMode === 'mobile') this.updateAimFromDirection();
     this.updateAimGuide();
     if (this.pauseOpen) return;
@@ -4962,6 +5014,11 @@ new Phaser.Game({
   type: Phaser.AUTO,
   parent: 'game',
   backgroundColor: '#081122',
+  render: {
+    antialias: MOBILE_QUALITY_PROFILES[mobileQualityTier].antialias,
+    antialiasGL: MOBILE_QUALITY_PROFILES[mobileQualityTier].antialias,
+    powerPreference: isMobileHardware ? 'low-power' : 'high-performance',
+  },
   input: {
     // Mobile can use movement, aiming, and inventory selection simultaneously.
     activePointers: 3,
