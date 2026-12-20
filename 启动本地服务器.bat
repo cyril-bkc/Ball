@@ -12,6 +12,7 @@ set "NODE_EXE="
 where node >nul 2>&1
 if not errorlevel 1 set "NODE_EXE=node"
 if not defined NODE_EXE if exist "%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe" set "NODE_EXE=%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe"
+if not defined NODE_EXE for /d %%D in ("%LOCALAPPDATA%\OpenAI\Codex\runtimes\cua_node\*") do if not defined NODE_EXE if exist "%%~fD\bin\node.exe" set "NODE_EXE=%%~fD\bin\node.exe"
 if not defined NODE_EXE (
   echo [ERROR] Node.js not found. Install Node.js or add it to PATH.
   pause
