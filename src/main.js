@@ -87,6 +87,22 @@ const MOBILE_QUALITY_PROFILES = [
   { sparkRays: 7, shake: 0.7, antialias: false },
   { sparkRays: 10, shake: 1, antialias: true },
 ];
+const QUALITY_MODE_ORDER = ['auto', 'low', 'balanced', 'high'];
+const QUALITY_MODE_LABELS = {
+  auto: '自动',
+  low: '低',
+  balanced: '均衡',
+  high: '高',
+};
+
+function getSavedQualityMode() {
+  try {
+    const savedMode = window.localStorage.getItem('ball-story-quality-mode');
+    return QUALITY_MODE_ORDER.includes(savedMode) ? savedMode : 'auto';
+  } catch (error) {
+    return 'auto';
+  }
+}
 
 function detectMobileQualityTier() {
   if (!isMobileHardware) return MOBILE_QUALITY_PROFILES.length - 1;
@@ -101,7 +117,10 @@ function detectMobileQualityTier() {
   return tier;
 }
 
-let mobileQualityTier = detectMobileQualityTier();
+let selectedQualityMode = getSavedQualityMode();
+let mobileQualityTier = selectedQualityMode === 'auto'
+  ? detectMobileQualityTier()
+  : QUALITY_MODE_ORDER.indexOf(selectedQualityMode) - 1;
 
 const GAME_MODES = {
   endless: {
@@ -1126,7 +1145,8 @@ class MainScene extends Phaser.Scene {
   }
 
   updateMobileRenderQuality() {
-    if (!isMobileHardware || this.time.now < this.nextMobilePerformanceCheckAt) return;
+    if (!isMobileHardware || selectedQualityMode !== 'auto' ||
+      this.time.now < this.nextMobilePerformanceCheckAt) return;
     this.nextMobilePerformanceCheckAt = this.time.now + 4000;
 
     if (this.game.loop.actualFps < 38) {
@@ -1138,7 +1158,25 @@ class MainScene extends Phaser.Scene {
     // 连续两次采样都掉帧才降档，避免短暂卡顿导致画质反复变化。
     if (this.mobileLowFpsSamples >= 2 && mobileQualityTier > 0) {
       mobileQualityTier -= 1;
+      this.game.renderer.config.antialias = MOBILE_QUALITY_PROFILES[mobileQualityTier].antialias;
       this.mobileLowFpsSamples = 0;
+    }
+  }
+
+  cycleQualityMode() {
+    const currentIndex = QUALITY_MODE_ORDER.indexOf(selectedQualityMode);
+    const nextIndex = (currentIndex + 1) % QUALITY_MODE_ORDER.length;
+    selectedQualityMode = QUALITY_MODE_ORDER[nextIndex];
+    mobileQualityTier = selectedQualityMode === 'auto'
+      ? detectMobileQualityTier()
+      : QUALITY_MODE_ORDER.indexOf(selectedQualityMode) - 1;
+    this.game.renderer.config.antialias = MOBILE_QUALITY_PROFILES[mobileQualityTier].antialias;
+    this.qualityButtonText.setText(`画质：${QUALITY_MODE_LABELS[selectedQualityMode]}（点击切换）`);
+    this.mobileLowFpsSamples = 0;
+    try {
+      window.localStorage.setItem('ball-story-quality-mode', selectedQualityMode);
+    } catch (error) {
+      // 存储不可用时仍在当前页面应用所选画质。
     }
   }
 
@@ -1244,7 +1282,9 @@ class MainScene extends Phaser.Scene {
     }
     if (this.menuMode === 'main') {
       if (!this.isPrimaryPointer(pointer)) return;
-      if (Phaser.Geom.Rectangle.Contains(this.startGameButton.getBounds(), pointer.x, pointer.y)) {
+      if (Phaser.Geom.Rectangle.Contains(this.qualityButton.getBounds(), pointer.x, pointer.y)) {
+        this.cycleQualityMode();
+      } else if (Phaser.Geom.Rectangle.Contains(this.startGameButton.getBounds(), pointer.x, pointer.y)) {
         this.showInstructions();
       } else if (Phaser.Geom.Rectangle.Contains(this.exitGameButton.getBounds(), pointer.x, pointer.y)) {
         this.requestExitGame();
@@ -2054,6 +2094,18 @@ class MainScene extends Phaser.Scene {
       color: '#fff5f8',
       fontStyle: 'bold',
     }).setOrigin(0.5);
+    this.qualityButton = this.add.rectangle(0, 0, 230, 44, 0x1b3855)
+      .setStrokeStyle(2, 0x7eb8e7).setInteractive({ useHandCursor: true });
+    this.qualityButtonText = this.add.text(
+      0,
+      0,
+      `画质：${QUALITY_MODE_LABELS[selectedQualityMode]}（点击切换）`,
+      {
+        fontFamily: 'system-ui, sans-serif',
+        fontSize: '14px',
+        color: '#e9f5ff',
+      },
+    ).setOrigin(0.5);
     this.menuStatusText = this.add.text(0, 0, '', {
       fontFamily: 'system-ui, sans-serif',
       fontSize: '14px',
@@ -2199,6 +2251,8 @@ class MainScene extends Phaser.Scene {
       this.startGameButtonText,
       this.exitGameButton,
       this.exitGameButtonText,
+      this.qualityButton,
+      this.qualityButtonText,
       this.menuStatusText,
       this.instructionsUi,
       this.modeSelectionUi,
@@ -2375,6 +2429,8 @@ class MainScene extends Phaser.Scene {
     this.startGameButtonText.setPosition(buttonX, firstButtonY);
     this.exitGameButton.setPosition(buttonX, firstButtonY + 72).setDisplaySize(buttonWidth, 52);
     this.exitGameButtonText.setPosition(buttonX, firstButtonY + 72);
+    this.qualityButton.setPosition(buttonX, firstButtonY + 144).setDisplaySize(buttonWidth, 44);
+    this.qualityButtonText.setPosition(buttonX, firstButtonY + 144);
     this.menuStatusText.setPosition(width / 2, height - 48).setWordWrapWidth(Math.min(420, width - 32));
 
     const mascotWidth = Math.min(width * 0.32, 300);
@@ -5016,7 +5072,7 @@ new Phaser.Game({
   backgroundColor: '#081122',
   render: {
     antialias: MOBILE_QUALITY_PROFILES[mobileQualityTier].antialias,
-    antialiasGL: MOBILE_QUALITY_PROFILES[mobileQualityTier].antialias,
+    antialiasGL: true,
     powerPreference: isMobileHardware ? 'low-power' : 'high-performance',
   },
   input: {
